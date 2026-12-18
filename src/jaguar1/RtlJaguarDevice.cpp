@@ -14,6 +14,7 @@
 #include "RadiotapPeek.h" /* send_packets batch pre-parse */
 #include "RadiotapTxFlags.h" /* shared HT MCS known/flag decode (LDPC/STBC) */
 #include "SignalStop.h"
+#include "StoppableThread.h"
 #include "ToneMask.h"
 #include "TxAggPlan.h" /* USB TX aggregation URB packing */
 #include "TxPower.h"   /* txpkt_pwr_step_for_db — 8814A per-packet LUT */
@@ -1845,7 +1846,7 @@ void RtlJaguarDevice::Init(Action_ParsedRadioPacket packetProcessor,
    * immediately after completed bring-up rather than before SetAckResponder.
    * Its local lifetime also makes exceptional/normal RX-loop exit cancel and
    * join an outstanding long-delay request. */
-  std::jthread ack_disarm_thread;
+  devourer::stoppable_thread ack_disarm_thread;
   std::optional<uint32_t> ack_disarm_after_ms;
   {
     std::lock_guard<std::recursive_mutex> lock(_port0_mu);
@@ -1858,8 +1859,8 @@ void RtlJaguarDevice::Init(Action_ParsedRadioPacket packetProcessor,
                      "ACK arm to associate with the delayed clear");
     } else {
       const uint64_t arm_generation = *configured_arm_generation;
-      ack_disarm_thread = std::jthread(
-        [this, delay_ms, arm_generation](std::stop_token stop) {
+      ack_disarm_thread = devourer::stoppable_thread(
+        [this, delay_ms, arm_generation](devourer::stop_token stop) {
           const auto deadline = std::chrono::steady_clock::now() +
                                 std::chrono::milliseconds(delay_ms);
           while (!stop.stop_requested() &&

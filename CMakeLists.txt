@@ -46,6 +46,7 @@ option(DEVOURER_KESTREL_8852C "RTL8852CU / 8832CU (Kestrel 11ax, G6)"           
 # rtlwifi-style own-bit descriptor DMA, a different engine.
 # OFF by default — libusb-only builds are bit-identical.
 option(DEVOURER_PCIE          "PCIe transport via vfio-pci (Linux; RTL8821CE, RTL8822BE, RTL8822CE, RTL8852BE, RTL8852CE)"  OFF)
+set(DEVOURER_LIBUSB_TARGET "" CACHE STRING "Imported libusb target to link instead of pkg-config")
 # MediaTek MT7612U / MT7662U — the first non-Realtek part. Compiles the
 # src/mt7612u subtree (its own C++ library with a C ABI, landed unwired in #412)
 # into libdevourer along with Mt7612uRadio, the IRadio backend WiFiDriver
@@ -69,6 +70,7 @@ option(DEVOURER_MT7612U       "MediaTek MT7612U / MT7662U (2T2R 11ac USB)"      
 # factory's MediaTek id gate stays unconditional: with this OFF an MT76x0U
 # adapter is refused by name.
 option(DEVOURER_MT76X0U       "MediaTek MT7610U / MT7630U / MT7650U (1T1R 11ac USB, receive-only)" OFF)
+option(DEVOURER_BUILD_TOOLS   "Build devourer demos, probes and selftests" ON)
 
 # Compile-time diagnostics floor (src/logger.h). Calls below the floor —
 # including their argument expressions at DVR_TRACE/DVR_DEBUG sites — compile
@@ -188,13 +190,18 @@ if(NOT DEVOURER_SANITIZE STREQUAL "")
     message(STATUS "devourer: sanitizer build (${DEVOURER_SANITIZE})")
 endif()
 
-# Find pkg-config and then use it to locate libusb.
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(libusb REQUIRED IMPORTED_TARGET libusb-1.0)
+if(DEVOURER_LIBUSB_TARGET)
+    set(_devourer_libusb_target ${DEVOURER_LIBUSB_TARGET})
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(libusb REQUIRED IMPORTED_TARGET libusb-1.0)
+    set(_devourer_libusb_target PkgConfig::libusb)
+endif()
 
 add_library(devourer
     # --- generation-agnostic core (always compiled) ---
     src/logger.h
+    src/StoppableThread.h
     src/Event.h
     hal/basic_types.h
     hal/hal_com_reg.h
@@ -287,8 +294,8 @@ if(NOT DEVOURER_LOG_MAX_LEVEL STREQUAL "")
         DEVOURER_LOG_MAX_LEVEL=DEVOURER_LL_${DEVOURER_LOG_MAX_LEVEL})
 endif()
 
-# Link devourer with libusb as found via pkg-config.
-target_link_libraries(devourer PUBLIC PkgConfig::libusb)
+# Link devourer with the configured libusb target.
+target_link_libraries(devourer PUBLIC ${_devourer_libusb_target})
 
 # Android (Termux / NDK): the diagnostics plane routes to logcat via
 # __android_log_write (src/logger.h), which lives in the system `log` library.
@@ -671,6 +678,7 @@ if(DEVOURER_KESTREL)
     target_include_directories(devourer PRIVATE hal/halrf/g6)
 endif()
 
+if(DEVOURER_BUILD_TOOLS)
 
 # pcieprobe — staged PCIe bring-up driver for the RTL8821CE / RTL8822BE / RTL8822CE / RTL8852BE / RTL8852CE
 # milestones (id/MMIO sanity -> power-on + EFUSE -> firmware download). rxdemo's
@@ -731,7 +739,7 @@ if(DEVOURER_KESTREL)
     add_executable(kestrelprobe
         examples/kestrelprobe/main.cpp
     )
-    target_link_libraries(kestrelprobe PUBLIC devourer PRIVATE PkgConfig::libusb)
+    target_link_libraries(kestrelprobe PUBLIC devourer PRIVATE ${_devourer_libusb_target})
     # DeviceSession.h (shared teardown-order holder) lives in examples/common/.
     target_include_directories(kestrelprobe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 endif()
@@ -741,7 +749,7 @@ endif()
 # a POSIX bench tool (libusb + _exit), like the other radio_open probes.
 if(NOT WIN32)
     add_executable(cellcaps examples/cellcaps/main.cpp examples/common/env_config.cpp)
-    target_link_libraries(cellcaps PUBLIC devourer PRIVATE PkgConfig::libusb)
+    target_link_libraries(cellcaps PUBLIC devourer PRIVATE ${_devourer_libusb_target})
     target_include_directories(cellcaps PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 endif()
 
@@ -753,7 +761,7 @@ if(DEVOURER_8733B)
     add_executable(rtl8733bprobe
         examples/rtl8733bprobe/main.cpp
     )
-    target_link_libraries(rtl8733bprobe PUBLIC devourer PRIVATE PkgConfig::libusb)
+    target_link_libraries(rtl8733bprobe PUBLIC devourer PRIVATE ${_devourer_libusb_target})
     # DeviceSession.h (shared teardown-order holder) lives in examples/common/.
     target_include_directories(rtl8733bprobe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 endif()
@@ -779,7 +787,7 @@ if(DEVOURER_MT7612U AND UNIX)
     add_executable(mt7612uprobe
         src/mt7612u/tools/bringup.cpp
     )
-    target_link_libraries(mt7612uprobe PRIVATE devourer PkgConfig::libusb)
+    target_link_libraries(mt7612uprobe PRIVATE devourer ${_devourer_libusb_target})
     target_include_directories(mt7612uprobe PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt7612u)
 endif()
@@ -790,7 +798,7 @@ endif()
 # hand-built tool.
 if(DEVOURER_MT76X0U)
     add_executable(mt76x0u_recover tools/mt76x0u_recover.cpp)
-    target_link_libraries(mt76x0u_recover PRIVATE devourer PkgConfig::libusb)
+    target_link_libraries(mt76x0u_recover PRIVATE devourer ${_devourer_libusb_target})
     target_include_directories(mt76x0u_recover PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u/include)
@@ -800,7 +808,7 @@ endif()
 # Times RtlAdapter::rtw_read32; the PCIe path compiles only with DEVOURER_PCIE
 # (inherited via the devourer PUBLIC DEVOURER_HAVE_PCIE define). See its header.
 add_executable(reglat tests/reglat.cpp)
-target_link_libraries(reglat PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(reglat PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 
 add_executable(rxdemo
     examples/rx/main.cpp
@@ -814,7 +822,7 @@ add_executable(txdemo
     examples/tx/main.cpp
     examples/common/env_config.cpp
 )
-target_link_libraries(txdemo PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(txdemo PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(txdemo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 
 # examples/common/env_config.cpp headless: the env-var -> DeviceConfig map
@@ -835,7 +843,7 @@ add_executable(dwelltx
     examples/common/env_config.cpp
     examples/common/usb_select.cpp
 )
-target_link_libraries(dwelltx PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(dwelltx PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(dwelltx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 
 # Pre-modulator subcarrier PoC: transmits PSDU bytes shaped by
@@ -845,7 +853,7 @@ add_executable(precoder
     examples/precoder/main.cpp
     examples/common/env_config.cpp
 )
-target_link_libraries(precoder PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(precoder PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(precoder PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 
 # Stream-link TX: reads length-prefixed PSDU bodies from stdin and transmits
@@ -855,7 +863,7 @@ add_executable(streamtx
     examples/streamtx/main.cpp
     examples/common/env_config.cpp
 )
-target_link_libraries(streamtx PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(streamtx PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 # stream_stdin.h (shared binary-stdin framing) lives in examples/common/.
 target_include_directories(streamtx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 
@@ -865,7 +873,7 @@ add_executable(svctx
     examples/svctx/main.cpp
     examples/common/env_config.cpp
 )
-target_link_libraries(svctx PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(svctx PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(svctx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 
 # tdma — burst-level bandwidth TDMA demo (docs/narrowband.md). Alternates
@@ -875,7 +883,7 @@ add_executable(tdma
     examples/tdma/main.cpp
     examples/common/env_config.cpp
 )
-target_link_libraries(tdma PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(tdma PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(tdma PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/examples/common
     ${CMAKE_CURRENT_SOURCE_DIR}/examples/tdma)
@@ -887,7 +895,7 @@ add_executable(timesync
     examples/timesync/main.cpp
     examples/common/env_config.cpp
 )
-target_link_libraries(timesync PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(timesync PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(timesync PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/examples/common
     ${CMAKE_CURRENT_SOURCE_DIR}/examples/tdma
@@ -901,7 +909,7 @@ add_executable(duplex
     examples/duplex/main.cpp
     examples/common/env_config.cpp
 )
-target_link_libraries(duplex PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(duplex PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(duplex PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 
 # txpower — reference consumer of the runtime TX-power API
@@ -914,7 +922,7 @@ add_executable(txpower
     examples/txpower/main.cpp
     examples/common/env_config.cpp
 )
-target_link_libraries(txpower PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(txpower PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(txpower PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 
 # sense — Wi-Fi motion/presence sensor from beamforming reports. Drives
@@ -925,7 +933,7 @@ add_executable(sense
     examples/sense/main.cpp
     examples/common/env_config.cpp
 )
-target_link_libraries(sense PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(sense PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(sense PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 
 # doctor — adapter health triage (src/AdapterHealth.h): EFUSE read-stability
@@ -942,7 +950,7 @@ add_executable(chanmig
     examples/common/env_config.cpp
     examples/common/usb_select.cpp
 )
-target_link_libraries(chanmig PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(chanmig PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(chanmig PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 
 # chanscout — the passive second-adapter ground spectrum scout (adaptive
@@ -955,7 +963,7 @@ add_executable(chanscout
     examples/common/env_config.cpp
     examples/common/usb_select.cpp
 )
-target_link_libraries(chanscout PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(chanscout PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 target_include_directories(chanscout PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
 
 add_executable(doctor
@@ -963,7 +971,7 @@ add_executable(doctor
 )
 # caps_event.h (shared adapter.caps emitter) lives in examples/common/.
 target_include_directories(doctor PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
-target_link_libraries(doctor PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(doctor PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 
 # chipstate — read a chip's registers without touching it: no USB reset, no
 # bring-up, no calibration. The only way to inspect the state a previous
@@ -973,7 +981,7 @@ add_executable(chipstate
     examples/chipstate/main.cpp
 )
 target_include_directories(chipstate PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
-target_link_libraries(chipstate PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(chipstate PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 
 # The in-tree caller for the carrier-sense gate split. Needs hardware, so it is
 # a tool rather than an add_test — tests/cca_gates_regcheck.sh drives it and
@@ -982,7 +990,7 @@ add_executable(CcaGatesProbe
     tests/cca_gates_probe.cpp
 )
 target_include_directories(CcaGatesProbe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
-target_link_libraries(CcaGatesProbe PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(CcaGatesProbe PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 
 # The in-tree caller for IRtlRadio::SetWideTxIgiFloor and GetTxQueuePages:
 # floods a 40 MHz tune and walks the floor, reporting rate, failed sends,
@@ -992,7 +1000,7 @@ add_executable(IgiFloorProbe
     tests/igi_floor_probe.cpp
 )
 target_include_directories(IgiFloorProbe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
-target_link_libraries(IgiFloorProbe PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(IgiFloorProbe PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 
 # On-air driver for IRadio::ArmChannelBusy, through the public contract only
 # (arm + GetChannelBusy). tests/busy_window_probe.sh runs its arms and asserts
@@ -1002,7 +1010,7 @@ add_executable(BusyWindowProbe
     tests/busy_window_probe.cpp
 )
 target_include_directories(BusyWindowProbe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
-target_link_libraries(BusyWindowProbe PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(BusyWindowProbe PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 
 # Bench driver for the StopRxLoop contract on IRadio.h: a stop issued while
 # Init() is still bringing the chip up must end Init without a loop, and a
@@ -1012,7 +1020,7 @@ add_executable(StopDuringInitProbe
     tests/stop_during_init_probe.cpp
 )
 target_include_directories(StopDuringInitProbe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/examples/common)
-target_link_libraries(StopDuringInitProbe PUBLIC devourer PRIVATE PkgConfig::libusb)
+target_link_libraries(StopDuringInitProbe PUBLIC devourer PRIVATE ${_devourer_libusb_target})
 
 # Headless regression guard for the binary-stdin framing shared by the two
 # stream demos above (examples/common/stream_stdin.h). No libusb, no radio — just the
@@ -1160,7 +1168,7 @@ if(DEVOURER_MT7612U)
     # cell fails itself after 2 s; TIMEOUT is the backstop.
     add_executable(Mt7612uRxRingSelftest tests/mt7612u_rx_ring_selftest.cpp)
     target_link_libraries(Mt7612uRxRingSelftest PRIVATE devourer
-                          PkgConfig::libusb Threads::Threads)
+                          ${_devourer_libusb_target} Threads::Threads)
     target_include_directories(Mt7612uRxRingSelftest PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt7612u
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt7612u/include)
@@ -1174,7 +1182,7 @@ endif()
 if(DEVOURER_MT76X0U)
     add_executable(Mt76x0uRxRingSelftest tests/mt76x0u_rx_ring_selftest.cpp)
     target_link_libraries(Mt76x0uRxRingSelftest PRIVATE devourer
-                          PkgConfig::libusb Threads::Threads)
+                          ${_devourer_libusb_target} Threads::Threads)
     target_include_directories(Mt76x0uRxRingSelftest PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u/include)
@@ -1188,7 +1196,7 @@ if(DEVOURER_MT76X0U)
     set(DEVOURER_MT76X0U_TEST_FW_DIR "" CACHE PATH
         "Directory with mt7610e.bin / mt7610u.bin for mt76x0u_fw (optional)")
     add_executable(Mt76x0uFwSelftest tests/mt76x0u_fw_selftest.cpp)
-    target_link_libraries(Mt76x0uFwSelftest PRIVATE devourer PkgConfig::libusb)
+    target_link_libraries(Mt76x0uFwSelftest PRIVATE devourer ${_devourer_libusb_target})
     target_include_directories(Mt76x0uFwSelftest PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u/include)
@@ -1198,7 +1206,7 @@ if(DEVOURER_MT76X0U)
     # EFUSE decode (sign-and-magnitude offsets, band masks, wifit3's LNA-gain
     # vectors), the RF patch overrides and generated-table spot values.
     add_executable(Mt76x0uEepromSelftest tests/mt76x0u_eeprom_selftest.cpp)
-    target_link_libraries(Mt76x0uEepromSelftest PRIVATE devourer PkgConfig::libusb)
+    target_link_libraries(Mt76x0uEepromSelftest PRIVATE devourer ${_devourer_libusb_target})
     target_include_directories(Mt76x0uEepromSelftest PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u/include)
@@ -1207,7 +1215,7 @@ if(DEVOURER_MT76X0U)
     # Channel math: every entry of a real hop list, HT40 groups and centers,
     # refusals, radar flag, monitor filter value.
     add_executable(Mt76x0uChanSelftest tests/mt76x0u_chan_selftest.cpp)
-    target_link_libraries(Mt76x0uChanSelftest PRIVATE devourer PkgConfig::libusb)
+    target_link_libraries(Mt76x0uChanSelftest PRIVATE devourer ${_devourer_libusb_target})
     target_include_directories(Mt76x0uChanSelftest PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u/include)
@@ -1217,7 +1225,7 @@ if(DEVOURER_MT76X0U)
     # pipe (tests/mt76x0u_wire_model.py). Not a test itself; the model's
     # cases below are.
     add_executable(mt76x0u_wire_harness tests/mt76x0u_wire_harness.cpp)
-    target_link_libraries(mt76x0u_wire_harness PRIVATE devourer PkgConfig::libusb)
+    target_link_libraries(mt76x0u_wire_harness PRIVATE devourer ${_devourer_libusb_target})
     target_include_directories(mt76x0u_wire_harness PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u
         ${CMAKE_CURRENT_SOURCE_DIR}/src/mt76x0u/include)
@@ -1391,7 +1399,7 @@ endif()
 add_executable(TxQuiesceSelftest
     tests/tx_quiesce_selftest.cpp
 )
-target_link_libraries(TxQuiesceSelftest PRIVATE devourer PkgConfig::libusb)
+target_link_libraries(TxQuiesceSelftest PRIVATE devourer ${_devourer_libusb_target})
 
 add_test(NAME tx_quiesce_seam COMMAND TxQuiesceSelftest)
 
@@ -1403,7 +1411,7 @@ add_test(NAME tx_quiesce_seam COMMAND TxQuiesceSelftest)
 add_executable(AckResponderSelftest
     tests/ack_responder_selftest.cpp
 )
-target_link_libraries(AckResponderSelftest PRIVATE devourer PkgConfig::libusb)
+target_link_libraries(AckResponderSelftest PRIVATE devourer ${_devourer_libusb_target})
 
 add_test(NAME ack_responder_recipe COMMAND AckResponderSelftest)
 
@@ -1416,7 +1424,7 @@ add_test(NAME ack_responder_recipe COMMAND AckResponderSelftest)
 if(DEVOURER_JAGUAR1 OR DEVOURER_JAGUAR2_8822B OR DEVOURER_JAGUAR2_8821C OR
    DEVOURER_JAGUAR3_8822C OR DEVOURER_JAGUAR3_8822E)
     add_executable(StationArmSelftest tests/station_arm_selftest.cpp)
-    target_link_libraries(StationArmSelftest PRIVATE devourer PkgConfig::libusb)
+    target_link_libraries(StationArmSelftest PRIVATE devourer ${_devourer_libusb_target})
     add_test(NAME station_arm COMMAND StationArmSelftest)
 endif()
 
@@ -1984,7 +1992,7 @@ add_test(NAME rx_filter COMMAND RxFilterSelftest)
 # Headless guard for the AC-queue register arithmetic (src/AcTxQueue.h) behind
 # DeviceConfig::Tx::be_fast_retry / ac_lifetime_us.
 add_executable(AcTxQueueSelftest tests/ac_tx_queue_selftest.cpp)
-target_link_libraries(AcTxQueueSelftest PRIVATE devourer PkgConfig::libusb)
+target_link_libraries(AcTxQueueSelftest PRIVATE devourer ${_devourer_libusb_target})
 target_include_directories(AcTxQueueSelftest PRIVATE src)
 add_test(NAME ac_tx_queue COMMAND AcTxQueueSelftest)
 
@@ -2206,4 +2214,6 @@ endforeach()
 # it or that registered test fails on a selftests-only build (the mingw job).
 if(TARGET mt76x0u_wire_harness)
     add_dependencies(selftests mt76x0u_wire_harness)
+endif()
+
 endif()

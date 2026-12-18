@@ -20,6 +20,7 @@
 #include "rtl8733b/Rtl8733bUsbIds.h"
 #include "rtl8733b/TxDescriptor8733b.h"
 #include "SignalStop.h"
+#include "StoppableThread.h"
 #include "TxAggPlan.h" /* shared USB TX aggregation layout planner */
 #include "TxReport.h"  /* CCX C2H decode + tx.report emission */
 
@@ -198,12 +199,12 @@ void Rtl8733bDevice::Init(Action_ParsedRadioPacket packetProcessor,
      * completed under _reg_mu, so even a zero delay cannot clear a cold port
      * and then be undone by SetAckResponder later in Init. jthread's stop
      * request bounds normal/exceptional shutdown even for a very long delay. */
-    std::jthread ack_disarm_thread;
+    devourer::stoppable_thread ack_disarm_thread;
     if (_ack_disarm_after_ms) {
       const uint32_t delay_ms = *_ack_disarm_after_ms;
       _ack_disarm_after_ms.reset();
-      ack_disarm_thread = std::jthread(
-          [this, delay_ms](std::stop_token stop) {
+      ack_disarm_thread = devourer::stoppable_thread(
+          [this, delay_ms](devourer::stop_token stop) {
             const auto deadline = std::chrono::steady_clock::now() +
                                   std::chrono::milliseconds(delay_ms);
             while (!stop.stop_requested() &&
